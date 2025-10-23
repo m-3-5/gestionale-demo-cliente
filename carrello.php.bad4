@@ -1,0 +1,63 @@
+<?php
+require 'includes/header.php';
+
+// --- BLOCCO 1: LOGICA DI CALCOLO (Il "Cervello") ---
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] == 'update_shipping') {
+    if (isset($_POST['postcode'])) { $_SESSION['customer_postcode'] = trim($_POST['postcode']); }
+    $_SESSION['tip'] = 0;
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] == 'update_tip') {
+    if (isset($_POST['tip'])) { $_SESSION['tip'] = floatval($_POST['tip']); }
+}
+$customer_postcode = $_SESSION['customer_postcode'] ?? '';
+$tip = $_SESSION['tip'] ?? 0;
+$cart_items_details = [];
+$subtotal = 0;
+$shipping_cost = null;
+$show_cod_option = false;
+if (!empty($_SESSION['cart'])) {
+    $product_ids = array_keys($_SESSION['cart']);
+    if (!empty($product_ids)) {
+        $placeholders = implode(',', array_fill(0, count($product_ids), '?'));
+        $types = str_repeat('i', count($product_ids));
+        $stmt = $db->prepare("SELECT id, name, price, image_url FROM products WHERE id IN ($placeholders)");
+        $stmt->bind_param($types, ...$product_ids);
+        $stmt->execute();
+        $result = $stmt->get_result();
+        while ($product = $result->fetch_assoc()) {
+            $quantity = $_SESSION['cart'][$product['id']]['quantity'];
+            $item_subtotal = $product['price'] * $quantity;
+            $subtotal += $item_subtotal;
+            $cart_items_details[] = ['id' => $product['id'], 'name' => $product['name'], 'price' => $product['price'], 'image_url' => $product['image_url'], 'quantity' => $quantity, 'subtotal' => $item_subtotal];
+        }
+    }
+}
+if ($customer_postcode != '') {
+    $local_postcodes = array_map('trim', explode(',', $settings['shipping_local_postcodes'] ?? ''));
+    if (in_array($customer_postcode, $local_postcodes)) {
+        $shipping_cost = ($subtotal >= floatval($settings['shipping_local_free_threshold'])) ? 0 : floatval($settings['shipping_local_cost']);
+        if (($settings['payment_cod_enabled'] ?? 0) == 1 && $customer_postcode == ($settings['business_postcode'] ?? '')) { $show_cod_option = true; }
+    } else {
+        $shipping_cost = ($subtotal >= floatval($settings['shipping_national_free_threshold'])) ? 0 : floatval($settings['shipping_national_cost']);
+    }
+}
+$min_order_check = ($settings['order_minimum_value'] == 0) || ($subtotal >= floatval($settings['order_minimum_value']));
+$total = $subtotal + ($shipping_cost ?? 0) + $tip;
+?>
+
+<section class="content-section">
+    <h2 class="section-title">Checkout</h2>
+    <div class="section-divider"></div>
+
+    <?php if (empty($cart_items_details)): ?>
+        <?php // Se il carrello è vuoto, carica il modulo per il carrello vuoto
+        include 'cart-parts/04_empty_cart.php'; 
+        ?>
+    <?php else: ?>
+        <?php // Se il carrello è pieno, carica il modulo principale del checkout
+        include 'cart-parts/05_checkout_form.php'; 
+        ?>
+    <?php endif; ?>
+</section>
+
+<?php require 'includes/footer.php'; ?>

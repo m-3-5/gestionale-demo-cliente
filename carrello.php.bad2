@@ -1,0 +1,138 @@
+<?php
+require 'includes/header.php';
+
+// --- INIZIO LOGICA DI CALCOLO COMPLETA ---
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (isset($_POST['postcode'])) { $_SESSION['customer_postcode'] = trim($_POST['postcode']); }
+    if (isset($_POST['tip'])) { $_SESSION['tip'] = floatval($_POST['tip']); }
+}
+$customer_postcode = $_SESSION['customer_postcode'] ?? '';
+$tip = $_SESSION['tip'] ?? 0;
+$cart_items_details = [];
+$subtotal = 0;
+$shipping_cost = null;
+
+if (!empty($_SESSION['cart'])) {
+    $product_ids = array_keys($_SESSION['cart']);
+    if (!empty($product_ids)) {
+        $placeholders = implode(',', array_fill(0, count($product_ids), '?'));
+        $types = str_repeat('i', count($product_ids));
+        $stmt = $db->prepare("SELECT id, name, price, image_url FROM products WHERE id IN ($placeholders)");
+        $stmt->bind_param($types, ...$product_ids);
+        $stmt->execute();
+        $result = $stmt->get_result();
+        while ($product = $result->fetch_assoc()) {
+            $quantity = $_SESSION['cart'][$product['id']]['quantity'];
+            $item_subtotal = $product['price'] * $quantity;
+            $subtotal += $item_subtotal;
+            $cart_items_details[] = ['id' => $product['id'], 'name' => $product['name'], 'price' => $product['price'], 'image_url' => $product['image_url'], 'quantity' => $quantity, 'subtotal' => $item_subtotal];
+        }
+    }
+}
+
+if ($customer_postcode != '') {
+    $local_postcodes = array_map('trim', explode(',', $settings['shipping_local_postcodes'] ?? ''));
+    if (in_array($customer_postcode, $local_postcodes)) {
+        $shipping_cost = ($subtotal >= floatval($settings['shipping_local_free_threshold'])) ? 0 : floatval($settings['shipping_local_cost']);
+    } else {
+        $shipping_cost = ($subtotal >= floatval($settings['shipping_national_free_threshold'])) ? 0 : floatval($settings['shipping_national_cost']);
+    }
+}
+$min_order_check = ($settings['order_minimum_value'] == 0) || ($subtotal >= floatval($settings['order_minimum_value']));
+$total = $subtotal + ($shipping_cost ?? 0) + $tip;
+// --- FINE LOGICA ---
+?>
+
+<section class="content-section">
+    <h2 class="section-title">Il Tuo Carrello</h2>
+    <div class="section-divider"></div>
+
+    <?php if (empty($cart_items_details)): ?>
+        <div class="empty-cart text-center">
+            <h3>Il tuo carrello è vuoto.</h3>
+            <a href="prodotti.php" class="btn-primary" style="margin-top: 1rem;">Torna allo Shop</a>
+        </div>
+    <?php else: ?>
+        <table class="cart-table">
+            <thead>
+                <tr>
+                    <th colspan="2">Prodotto</th>
+                    <th>Prezzo</th>
+                    <th>Quantità</th>
+                    <th>Subtotale</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($cart_items_details as $item): ?>
+                <tr>
+                    <td data-label="Immagine">
+                        <img class="cart-item-image" src="<?php echo htmlspecialchars($item['image_url']); ?>" alt="<?php echo htmlspecialchars($item['name']); ?>">
+                    </td>
+                    <td data-label="Nome" class="cart-item-info">
+                        <div><h3><?php echo htmlspecialchars($item['name']); ?></h3></div>
+                    </td>
+                    <td data-label="Prezzo">€ <?php echo number_format($item['price'], 2, ',', '.'); ?></td>
+                    <td data-label="Quantità">
+                        <form action="cart_actions.php" method="POST" class="cart-actions">
+                            <input type="hidden" name="action" value="update"><input type="hidden" name="product_id" value="<?php echo $item['id']; ?>">
+                            <input type="number" name="quantity" value="<?php echo $item['quantity']; ?>" min="0">
+                            <button type="submit" class="btn-secondary">✓</button>
+                        </form>
+                    </td>
+                    <td data-label="Subtotale"><strong>€ <?php echo number_format($item['subtotal'], 2, ',', '.'); ?></strong></td>
+                    <td>
+                        <form action="cart_actions.php" method="POST"><input type="hidden" name="action" value="remove"><input type="hidden" name="product_id" value="<?php echo $item['id']; ?>"><button type="submit" class="btn-danger">&times;</button></form>
+                    </td>
+                </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+
+        <div class="cart-total">
+             <div class="checkout-step">
+                <h3 style="margin-top:0;"><i class="fas fa-truck"></i> Spedizione</h3>
+                <form method="POST" action="carrello.php" style="display: flex; gap: 1rem;">
+                    <input type="text" name="postcode" placeholder="Il tuo CAP" value="<?php echo htmlspecialchars($customer_postcode); ?>" required style="flex-grow: 1; padding: 0.8rem; border: 1px solid #ddd; border-radius: 4px;">
+                    <button type="submit" class="btn-secondary">Calcola</button>
+                </form>
+            </div>
+
+            <?php if ($shipping_cost !== null): ?>
+                <div class="cart-summary" style="padding-top:1rem;">
+                    <div class="cart-total-row"><span>Subtotale:</span><span>€ <?php echo number_format($subtotal, 2, ',', '.'); ?></span></div>
+                    <div class="cart-total-row"><span>Spedizione:</span><span>€ <?php echo number_format($shipping_cost, 2, ',', '.'); ?></span></div>
+                    <?php if (($settings['order_enable_tip'] ?? 0) == 1): ?>
+                    <form method="POST" action="carrello.php" id="tip-form">
+                         <input type="hidden" name="postcode" value="<?php echo htmlspecialchars($customer_postcode); ?>">
+                        <div class="cart-total-row">
+                            <label for="tip">Mancia (opzionale):</label>
+                            <input type="number" step="0.50" min="0" name="tip" id="tip" value="<?php echo $tip > 0 ? number_format($tip, 2, '.', '') : ''; ?>" placeholder="€ 0.00" onchange="this.form.submit();" style="width: 80px; text-align: right; border: 1px solid #ddd; border-radius: 4px; padding: 0.3rem;">
+                        </div>
+                    </form>
+                    <?php endif; ?>
+                    <hr>
+                    <h2><span>Totale:</span><span>€ <?php echo number_format($total, 2, ',', '.'); ?></span></h2>
+                    
+                    <?php if (!$min_order_check): ?>
+                        <div style="background-color: #f8d7da; color: #721c24; padding: 1rem; border-radius: 8px; text-align: center; margin-top: 1rem;">
+                            L'importo minimo per ordinare è di € <?php echo number_format(floatval($settings['order_minimum_value']), 2, ',', '.'); ?>
+                        </div>
+                    <?php else: ?>
+                        <div class="checkout-buttons">
+                            <a href="prodotti.php" class="btn-secondary" style="background: transparent; border:1px solid #ddd; color: #555;">Continua Shopping</a>
+                            <?php if (!empty($settings['payment_paypal_email'])): ?>
+                                <form action="https://www.paypal.com/cgi-bin/webscr" method="post" target="_blank">
+                                    <input type="hidden" name="cmd" value="_xclick"><input type="hidden" name="business" value="<?php echo htmlspecialchars($settings['payment_paypal_email']); ?>"><input type="hidden" name="item_name" value="Ordine da <?php echo htmlspecialchars($settings['public_business_name']); ?>"><input type="hidden" name="amount" value="<?php echo $total; ?>"><input type="hidden" name="currency_code" value="EUR"><input type="hidden" name="no_shipping" value="1">
+                                    <button type="submit" class="btn-primary" style="background-color: #0070ba;">Paga con PayPal</button>
+                                </form>
+                            <?php endif; ?>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
+        </div>
+    <?php endif; ?>
+</section>
+
+<?php require 'includes/footer.php'; ?>

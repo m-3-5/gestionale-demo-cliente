@@ -1,0 +1,90 @@
+<?php
+require 'config.php'; // Usiamo config.php perché non ci serve l'output HTML dell'header
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !isset($_POST['action'])) {
+    header('Location: index.php');
+    exit();
+}
+
+if ($_POST['action'] === 'place_order_cod') {
+    // --- SICUREZZA: RICALCOLA TUTTO SUL SERVER ---
+    // Non ci fidiamo mai dei totali inviati dal browser.
+    $customer_postcode = $_SESSION['customer_postcode'] ?? '';
+    $tip = $_SESSION['tip'] ?? 0;
+    $subtotal = 0;
+    $shipping_cost = 0;
+    
+    if (empty($_SESSION['cart'])) {
+        header('Location: carrello.php'); // Carrello vuoto, non fare nulla
+        exit();
+    }
+
+    $product_ids = array_keys($_SESSION['cart']);
+    $placeholders = implode(',', array_fill(0, count($product_ids), '?'));
+    $types = str_repeat('i', count($product_ids));
+    $stmt = $db->prepare("SELECT id, price FROM products WHERE id IN ($placeholders)");
+    $stmt->bind_param($types, ...$product_ids);
+    $stmt->execute();
+    $result = $stmt->get_result();
+    $products_from_db = [];
+    while($row = $result->fetch_assoc()) {
+        $products_from_db[$row['id']] = $row;
+    }
+
+    foreach ($_SESSION['cart'] as $product_id => $details) {
+        if(isset($products_from_db[$product_id])) {
+            $subtotal += $products_from_db[$product_id]['price'] * $details['quantity'];
+        }
+    }
+
+    // Ricalcola costo spedizione
+    $local_postcodes = array_map('trim', explode(',', $settings['shipping_local_postcodes'] ?? ''));
+    if (in_array($customer_postcode, $local_postcodes)) {
+        $shipping_cost = ($subtotal >= floatval($settings['shipping_local_free_threshold'])) ? 0 : floatval($settings['shipping_local_cost']);
+    } else {
+        $shipping_cost = ($subtotal >= floatval($settings['shipping_national_free_threshold'])) ? 0 : floatval($settings['shipping_national_cost']);
+    }
+
+    $cod_fee = floatval($settings['payment_cod_fee'] ?? 0);
+    $total_final = $subtotal + $shipping_cost + $tip + $cod_fee;
+
+    // --- SALVATAGGIO NEL DATABASE ---
+    try {
+        $db->begin_transaction();
+
+        // 1. Inserisci l'ordine nella tabella 'orders'
+        $stmt_order = $db->prepare("INSERT INTO orders (total_amount, status) VALUES (?, 'In attesa')");
+        $stmt_order->bind_param("d", $total_final);
+        $stmt_order->execute();
+        $order_id = $db->insert_id; // Recupera l'ID del nuovo ordine
+
+        // 2. Inserisci ogni prodotto nella tabella 'order_items'
+        $stmt_items = $db->prepare("INSERT INTO order_items (order_id, product_id, quantity, price) VALUES (?, ?, ?, ?)");
+        foreach ($_SESSION['cart'] as $product_id => $details) {
+            if(isset($products_from_db[$product_id])) {
+                $price_at_order = $products_from_db[$product_id]['price'];
+                $stmt_items->bind_param("iiid", $order_id, $product_id, $details['quantity'], $price_at_order);
+                $stmt_items->execute();
+
+                // TODO: Futuro - Scalare la quantità dall'inventario
+                // $db->query("UPDATE products SET quantity = quantity - {$details['quantity']} WHERE id = {$product_id}");
+            }
+        }
+        
+        $db->commit();
+
+    } catch (Exception $e) {
+        $db->rollback();
+        // Gestisci l'errore, magari loggandolo
+        exit('Si è verificato un errore durante la creazione dell\'ordine.');
+    }
+
+    // 3. Svuota il carrello e le info di sessione
+    unset($_SESSION['cart']);
+    unset($_SESSION['customer_postcode']);
+    unset($_SESSION['tip']);
+
+    // 4. Reindirizza alla pagina di ringraziamento
+    header('Location: grazie.php');
+    exit();
+}

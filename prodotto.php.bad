@@ -1,0 +1,98 @@
+<?php
+require 'includes/header.php';
+
+// 1. Recupera l'ID del prodotto dall'URL in modo sicuro
+if (!isset($_GET['id']) || !filter_var($_GET['id'], FILTER_VALIDATE_INT)) {
+    echo "<div class='container'><h1>Prodotto non valido.</h1></div>";
+    require 'includes/footer.php';
+    exit();
+}
+$product_id = (int)$_GET['id'];
+
+// 2. Prepara e esegui la query per i dati principali del prodotto
+$stmt = $db->prepare("SELECT * FROM products WHERE id = ?");
+$stmt->bind_param("i", $product_id);
+$stmt->execute();
+$result = $stmt->get_result();
+$product = $result->fetch_assoc();
+
+// Se il prodotto non esiste, mostra un messaggio
+if (!$product) {
+    echo "<div class='container'><h1>Prodotto non trovato.</h1></div>";
+    require 'includes/footer.php';
+    exit();
+}
+
+// 3. Prepara e esegui la query per le immagini della galleria
+$gallery_stmt = $db->prepare("SELECT image_url FROM product_images WHERE product_id = ?");
+$gallery_stmt->bind_param("i", $product_id);
+$gallery_stmt->execute();
+$gallery_result = $gallery_stmt->get_result();
+$gallery_images = [];
+while ($row = $gallery_result->fetch_assoc()) {
+    $gallery_images[] = $row['image_url'];
+}
+
+?>
+
+<div class="container">
+    <div class="product-detail-grid">
+        <div class="product-images">
+            <img src="<?php echo htmlspecialchars($product['image_url']); ?>" alt="<?php echo htmlspecialchars($product['name']); ?>" class="main-image" id="main-product-image">
+            
+            <?php if (!empty($gallery_images)): ?>
+            <div class="gallery-thumbnails">
+                <img src="<?php echo htmlspecialchars($product['image_url']); ?>" alt="Thumbnail" class="active">
+                <?php foreach ($gallery_images as $img_url): ?>
+                    <img src="<?php echo htmlspecialchars($img_url); ?>" alt="Thumbnail">
+                <?php endforeach; ?>
+            </div>
+            <?php endif; ?>
+        </div>
+
+        <div class="product-details">
+            <h1><?php echo htmlspecialchars($product['name']); ?></h1>
+            <div class="price">
+                <?php if (!empty($product['old_price']) && $product['old_price'] > 0): ?>
+                    <span class="old-price">€ <?php echo number_format($product['old_price'], 2, ',', '.'); ?></span>
+                <?php endif; ?>
+                € <?php echo number_format($product['price'], 2, ',', '.'); ?>
+            </div>
+            <div class="description">
+                <?php echo nl2br(htmlspecialchars($product['description'])); ?>
+            </div>
+
+            <form class="add-to-cart-form" action="cart_actions.php" method="POST">
+                <input type="hidden" name="action" value="add">
+                <input type="hidden" name="product_id" value="<?php echo $product['id']; ?>">
+                <input type="hidden" name="redirect_url" value="prodotto.php?id=<?php echo $product['id']; ?>">
+                
+                <div style="display: flex; gap: 1rem; align-items: center;">
+                    <input type="number" name="quantity" value="1" min="1" style="width: 70px; padding: 0.8rem; border: 1px solid #ddd; border-radius: 5px;">
+                    <button type="submit" style="flex-grow: 1;">Aggiungi al Carrello</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Semplice script per cambiare l'immagine principale cliccando sulle miniature
+    document.addEventListener('DOMContentLoaded', function() {
+        const mainImage = document.getElementById('main-product-image');
+        const thumbnails = document.querySelectorAll('.gallery-thumbnails img');
+
+        thumbnails.forEach(thumb => {
+            thumb.addEventListener('click', function() {
+                // Cambia l'immagine principale
+                mainImage.src = this.src;
+
+                // Aggiorna la classe 'active' per l'effetto visivo
+                thumbnails.forEach(t => t.classList.remove('active'));
+                this.classList.add('active');
+            });
+        });
+    });
+</script>
+
+<?php require 'includes/footer.php'; ?>

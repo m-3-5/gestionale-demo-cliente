@@ -1,0 +1,38 @@
+<?php
+// /gestionale/config_v2.php - Il cuore del nuovo sistema a plugin
+
+// --- IMPOSTAZIONI DATABASE E CONNESSIONE (Invariate) ---
+// Modifica queste righe con le tue credenziali reali
+define('DB_HOST', 'localhost');
+define('DB_NAME', 'admin_gestionale');
+define('DB_USER', 'gestionale_'); // Inserisci il tuo nome utente completo
+define('DB_PASS', 'e&hC88t98'); // Inserisci la tua password
+
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+try {
+    $db = new mysqli(DB_HOST, DB_USER, DB_PASS, DB_NAME);
+    $db->set_charset("utf8mb4");
+} catch (Exception $e) {
+    error_log($e->getMessage());
+    exit('Errore di connessione al database.');
+}
+
+// --- AVVIO SESSIONE (Invariato) ---
+if (session_status() == PHP_SESSION_NONE) {
+    session_start();
+}
+
+// --- CARICAMENTO DEL NUOVO CORE PLUGIN SYSTEM ---
+// 1. Carica le funzioni di base (inclusa la nostra futura 'add_action')
+require_once __DIR__ . '/includes/functions_v2.php';
+
+// 2. Scansiona la cartella dei plugin e carica ogni plugin trovato
+$plugins_dir = __DIR__ . '/plugins';
+if (is_dir($plugins_dir)) {
+    foreach (glob($plugins_dir . '/*', GLOB_ONLYDIR) as $plugin_folder) {
+        $init_file = $plugin_folder . '/init.php';
+        if (file_exists($init_file)) {
+            require_once $init_file;
+        }
+    }
+}

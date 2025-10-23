@@ -1,0 +1,15 @@
+<?php
+die("File init.php del plugin caricato con successo!");
+// /plugins/gestione-servizi/init.php
+
+add_filter('admin_menu_items', 'gs_plugin_aggiungi_voce_menu');
+
+function gs_plugin_aggiungi_voce_menu($menu_items) {
+    // Aggiungiamo la nostra voce di menu, ma con l'URL corretto
+    $menu_items[] = [
+        'label' => 'Servizi (Plugin v2)', 
+        'url' => '../plugins/gestione-servizi/servizi_v2.php', // <-- MODIFICA QUI
+        'setting_key' => 'services_section_enabled'
+    ];
+    return $menu_items;
+}

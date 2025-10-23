@@ -1,0 +1,87 @@
+<?php
+require 'includes/header.php';
+
+// --- BLOCCO 1: LOGICA DI CALCOLO COMPLETA ---
+
+// Gestisce e memorizza l'input dell'utente (CAP e mancia) dalla sessione
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (isset($_POST['postcode'])) { $_SESSION['customer_postcode'] = trim($_POST['postcode']); }
+    if (isset($_POST['tip'])) { $_SESSION['tip'] = floatval($_POST['tip']); }
+}
+$customer_postcode = $_SESSION['customer_postcode'] ?? '';
+$tip = $_SESSION['tip'] ?? 0;
+
+// Inizializza le variabili
+$cart_items_details = [];
+$subtotal = 0;
+$shipping_cost = null;
+$show_cod_option = false;
+
+// Recupera i dettagli dei prodotti dal carrello
+if (!empty($_SESSION['cart'])) {
+    $product_ids = array_keys($_SESSION['cart']);
+    if (!empty($product_ids)) {
+        $placeholders = implode(',', array_fill(0, count($product_ids), '?'));
+        $types = str_repeat('i', count($product_ids));
+        $stmt = $db->prepare("SELECT id, name, price, image_url FROM products WHERE id IN ($placeholders)");
+        $stmt->bind_param($types, ...$product_ids);
+        $stmt->execute();
+        $result = $stmt->get_result();
+        while ($product = $result->fetch_assoc()) {
+            $quantity = $_SESSION['cart'][$product['id']]['quantity'];
+            $item_subtotal = $product['price'] * $quantity;
+            $subtotal += $item_subtotal;
+            $cart_items_details[] = ['id' => $product['id'], 'name' => $product['name'], 'price' => $product['price'], 'image_url' => $product['image_url'], 'quantity' => $quantity, 'subtotal' => $item_subtotal];
+        }
+    }
+}
+
+// Calcola la spedizione se il CAP è stato inserito
+if ($customer_postcode != '') {
+    $local_postcodes = array_map('trim', explode(',', $settings['shipping_local_postcodes'] ?? ''));
+    if (in_array($customer_postcode, $local_postcodes)) { // È una consegna locale
+        $shipping_cost = ($subtotal >= floatval($settings['shipping_local_free_threshold'])) ? 0 : floatval($settings['shipping_local_cost']);
+        // Controlla se il Pagamento alla Consegna è un'opzione valida
+        if (($settings['payment_cod_enabled'] ?? 0) == 1 && $customer_postcode == ($settings['business_postcode'] ?? '')) {
+            $show_cod_option = true;
+        }
+    } else { // È una spedizione nazionale
+        $shipping_cost = ($subtotal >= floatval($settings['shipping_national_free_threshold'])) ? 0 : floatval($settings['shipping_national_cost']);
+    }
+}
+
+// Controlla il minimo d'ordine e calcola il totale finale
+$min_order_check = ($settings['order_minimum_value'] == 0) || ($subtotal >= floatval($settings['order_minimum_value']));
+$total = $subtotal + ($shipping_cost ?? 0) + $tip;
+
+// --- FINE LOGICA ---
+?>
+
+<section class="content-section">
+    <h2 class="section-title">Il Tuo Carrello</h2>
+    <div class="section-divider"></div>
+
+    <?php if (empty($cart_items_details)): ?>
+        <?php // Se il carrello è vuoto, include il modulo specifico
+        include 'cart-parts/04_empty_cart.php'; 
+        ?>
+    <?php else: ?>
+        <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 2rem; align-items: flex-start;">
+            
+            <div class="cart-items-container">
+                <?php include 'cart-parts/01_item_list.php'; ?>
+            </div>
+            
+            <div class="cart-sidebar">
+                <?php include 'cart-parts/02_shipping_calculator.php'; ?>
+
+                <?php // Mostra il riepilogo solo dopo che la spedizione è stata calcolata
+                if ($shipping_cost !== null): ?>
+                    <?php include 'cart-parts/03_summary.php'; ?>
+                <?php endif; ?>
+            </div>
+        </div>
+    <?php endif; ?>
+</section>
+
+<?php require 'includes/footer.php'; ?>
